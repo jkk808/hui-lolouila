@@ -3,7 +3,7 @@ my first cluster using two old Macbooks using Proxmox
 
 **Working today:** a private git server (Forgejo) on the cluster, reachable from anywhere over a private network we run ourselves (Headscale).
 
-> Status as of July 2026. Hostnames and some IPs below are placeholders.
+> Status as of December 2026. Hostnames and some IPs below are placeholders. Everything under "What's running" is built; "Planned changes" is not yet.
 
 ## How it fits together
 
@@ -60,6 +60,27 @@ Dotted lines are coordination. Thick lines are actual git and web traffic.
 5. Deployed Headscale to the Azure VM with HTTPS.
 6. Connected the cluster through the subnet router and shared only Forgejo's address.
 7. Added a private hostname for Forgejo and reached it from outside the home network.
+
+## Planned changes
+
+Step-by-step plans live in [`todo/`](todo/). Do them in this order:
+
+| Order | File | What it does |
+|---|---|---|
+| 1 | [`router-troubleshoot.md`](todo/router-troubleshoot.md) | Two weeks of logging to find why the home router drops a few times a week. Runs alongside the others, but pauses `critical.md` during week 2 |
+| 2 | [`critical.md`](todo/critical.md) | Upgrade Forgejo to v15, move it to `pve2`, daily backups to a USB drive on `pve`, remote access to the Proxmox dashboard |
+| 3 | [`jellyfin+adguard.md`](todo/jellyfin+adguard.md) | Ad blocking (two AdGuard copies) and a Jellyfin media server. The whole-house DNS switch waits for the router fix |
+| 4 | [`ss-farm-hub.md`](todo/ss-farm-hub.md) | Local AI chat (Ollama, Open WebUI, LiteLLM) and hourly sensor backups from the Pi, plus what changes when the Pi moves to a farm |
+
+Where everything ends up:
+
+| Machine | Planned services | Memory used |
+|---|---|---|
+| `pve` (16 GB) | Ollama + Qwen3.5 9B, Jellyfin, second AdGuard, backup USB drive | about 12.75 GB. Jellyfin goes first if it runs short |
+| `pve2` (8 GB) | `tailscale-client`, Forgejo, Open WebUI + LiteLLM, sensors, AdGuard | about 6.5 GB |
+| Raspberry Pi 5 (16 GB) | QDevice, sensor database, Gemma 4 E2B | |
+
+Once moved, `pve2` is the most important machine: if it fails, Forgejo, the chat page, the sensor copies and remote access all go down.
 
 ## Access
 
@@ -142,7 +163,9 @@ proxy_send_timeout 3600s;
 
 ## Known gaps
 
-- Forgejo has no documented backup and no replication. If `pve` fails, the repositories could be lost.
-- Forgejo v11 stopped receiving security fixes in July 2026.
-- Headscale still depends on Azure. If the VM is down, new machines can't join.
+- Forgejo has no backup and no replication. If `pve` fails, the repositories could be lost. Planned: [`critical.md`](todo/critical.md), step 3.
+- Forgejo v11 stopped receiving security fixes in July 2026. Planned: [`critical.md`](todo/critical.md), step 1.
+- Headscale still depends on Azure. If the VM is down, new machines can't join. Its database and keys also aren't copied off the VM yet; see [`critical.md`](todo/critical.md), step 3.
+- There's no backup copy outside the house, and no alert when a backup fails. Both are open items in [`critical.md`](todo/critical.md).
+- The home router drops its internet connection a few times a week, which takes remote access down with it. See [`router-troubleshoot.md`](todo/router-troubleshoot.md).
 - Forgejo's hostname failed on one collaborator's Mac, although the IP worked. A fix isn't confirmed.
