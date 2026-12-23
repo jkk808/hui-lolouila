@@ -1,16 +1,22 @@
 # AdGuard Home and Jellyfin setup
 
-**In short:** each service gets its own small Debian container, installed directly with no Docker. AdGuard goes on `pve2`, Jellyfin on `pve`. Do AdGuard first.
+**In short:** each service gets its own small Debian container, installed directly with no Docker. AdGuard goes on `pve2`, with a second copy on `pve`. Jellyfin goes on `pve`. Do AdGuard first.
+
+**Do this after `critical.md`**, so both containers are covered by the daily `pve-backup` job without extra setup.
 
 | Service | Node | CPU | Memory cap | Disk | Web page |
 |---|---|---|---|---|---|
 | AdGuard Home | `pve2` | 1 core | 512 MB | 4 GB | `http://<ADGUARD_IP>` |
+| AdGuard Home (second) | `pve` | 1 core | 256 MB | 4 GB | `http://<ADGUARD2_IP>` |
 | Jellyfin | `pve` | 2 cores | 1 GB | 20 GB, plus a USB drive for media | `http://<JELLYFIN_IP>:8096` |
+
+These fit on `pve` alongside Ollama once its cap is about 10 GB (see `ss-farm-hub.md`).
 
 ## Before you start
 
-- Pick two unused IPs outside your router's DHCP range.
-- Pick two unused container IDs (`pct list` on each node shows that node's).
+- Pick three unused IPs outside your router's DHCP range.
+- Pick three unused container IDs (`pct list` on each node shows that node's).
+- **Check ports and power on `pve`.** It will carry power, the USB Ethernet adapter, the backup drive and the media drive. If it has only 2 ports, use a powered USB hub or drives with their own power supply. The laptops' USB-C power is already weak.
 - Download the Debian 13 template on **both** nodes:
 
 ```bash
@@ -29,11 +35,22 @@ pct create <ADGUARD_CTID> local:vztmpl/<TEMPLATE> --hostname adguard \
 pct enter <ADGUARD_CTID>
 ```
 
-Inside the container:
+Inside the container, download the newest release and check it. Find `VER` (for example `v0.107.70`) at https://github.com/AdguardTeam/AdGuardHome/releases.
 
 ```bash
-apt update && apt install -y curl ca-certificates
-curl -s -S -L https://raw.githubusercontent.com/AdguardTeam/AdGuardHome/master/scripts/install.sh | sh -s -- -v
+apt update && apt install -y wget ca-certificates
+cd /tmp
+VER=<VERSION>
+BASE="https://github.com/AdguardTeam/AdGuardHome/releases/download/${VER}"
+wget "$BASE/AdGuardHome_linux_amd64.tar.gz" "$BASE/checksums.txt"
+grep ' AdGuardHome_linux_amd64.tar.gz$' checksums.txt | sha256sum -c -
+```
+
+**Continue only if it says `OK`:**
+
+```bash
+tar -C /opt -xzf AdGuardHome_linux_amd64.tar.gz
+/opt/AdGuardHome/AdGuardHome -s install
 ```
 
 1. Open `http://<ADGUARD_IP>:3000` and finish the setup. Keep port 80 for the web page and 53 for DNS.
@@ -41,14 +58,32 @@ curl -s -S -L https://raw.githubusercontent.com/AdguardTeam/AdGuardHome/master/s
    ```bash
    nslookup doubleclick.net <ADGUARD_IP>
    ```
-3. Set `<ADGUARD_IP>` as the DNS server on **one device** and use it for a day.
-4. Then set it as the DNS server in the router's DHCP settings, and reconnect your devices.
+3. Set `<ADGUARD_IP>` as the DNS server on **one or two devices** and use it for a day. Undo it on a device by setting its DNS back to automatic.
 
-**If `pve2` goes down, home browsing stops.** To avoid that, repeat these steps on `pve` with another IP and give the router both. Copy setting changes to both by hand. Don't use a public DNS server as the second one, or some ads will get through.
+## 2. Second AdGuard (on `pve`)
+
+Repeat section 1 on `pve` with `<ADGUARD2_CTID>`, `<ADGUARD2_IP>` and `--memory 256`. With two, one node going down doesn't stop browsing.
+
+Copy setting changes to both by hand, or use [adguardhome-sync](https://github.com/bakito/adguardhome-sync) to copy them automatically. Don't use a public DNS server as the second one, or some ads will get through.
+
+## 3. Point the whole house at AdGuard
+
+**Wait until `router-troubleshoot.md` is resolved.** Its steps unplug the MacBooks, which would take DNS down for everyone and muddy the diagnosis.
+
+1. In the router's DHCP settings, set the DNS servers to `<ADGUARD_IP>` and `<ADGUARD2_IP>`, and reconnect your devices.
+2. **Check that nothing gets around it.** On a Mac:
+   ```bash
+   scutil --dns | grep nameserver
+   ```
+   Only the two AdGuard IPs should appear. If an IPv6 address shows up, the router is handing out its own IPv6 DNS server. Turn off IPv6 in the router, or set its IPv6 DNS to AdGuard (the AdGuard containers would then need IPv6 addresses).
+
+Browsers with "secure DNS" turned on, and iCloud Private Relay, also skip AdGuard. Turn those off on devices where it matters.
+
+Optional: in AdGuard, add DNS rewrites so devices at home can use names like `jellyfin.home` instead of IPs.
 
 To undo everything, set the router's DNS back to automatic.
 
-## 2. Jellyfin (on `pve`)
+## 4. Jellyfin (on `pve`)
 
 ### Media drive
 
@@ -61,8 +96,6 @@ systemctl daemon-reload && mount /mnt/media
 mkdir -p /mnt/media/movies /mnt/media/shows
 chmod -R a+rX /mnt/media
 ```
-
-Run the `chmod` line again after adding files if Jellyfin can't see them.
 
 ### Container
 
@@ -96,11 +129,23 @@ bash install-debuntu.sh
 
 Open `http://<JELLYFIN_IP>:8096` right away, create your admin account, and add `/media/movies` and `/media/shows` as libraries.
 
-### Optional: let the graphics chip convert video
+### Adding media
 
-Only needed if a device can't play a file as it is. On `pve`:
+A Mac can't write to an ext4 drive, so copy files over the network from a Mac at home (`pve` isn't shared on the tailnet):
 
 ```bash
+rsync -avh --progress "<FOLDER>" root@<PVE_IP>:/mnt/media/movies/
+ssh root@<PVE_IP> chmod -R a+rX /mnt/media
+```
+
+The `chmod` lets Jellyfin read the new files. Then scan the library in Jellyfin (Dashboard → Libraries → Scan).
+
+### Optional: let the graphics chip convert video
+
+Only needed if a device can't play a file as it is. On `pve`, first check that the graphics device exists:
+
+```bash
+ls /dev/dri     # should list renderD128
 pct exec <JELLYFIN_CTID> -- getent group render     # the number is <RENDER_GID>
 pct set <JELLYFIN_CTID> --dev0 /dev/dri/renderD128,gid=<RENDER_GID>
 pct exec <JELLYFIN_CTID> -- usermod -aG render jellyfin
@@ -111,16 +156,18 @@ In Jellyfin, go to Dashboard → Playback, choose **VAAPI**, and tick H.264 and 
 
 ## Good to know
 
-- **Memory:** `pve` will be tight once Qwen is running. If Jellyfin crashes while scanning, raise its cap to 2 GB and lower Ollama's.
+- **Memory:** `pve` will be tight once Qwen is running, with Ollama capped at about 10 GB. If Jellyfin crashes while scanning, raise its cap to 2 GB and lower Ollama's.
 - **Speed:** video conversion will be slow while Qwen is answering. Files that play directly are barely affected.
-- **Backups:** Proxmox backs up both containers but not the media drive.
-- **Away from home:** neither service is shared on the tailnet. Jellyfin would need its own `/32` route and access rule. Don't forward ports on the router.
+- **Backups:** the daily job backs up all three containers. **The media drive is not backed up.** If it fails, the media has to be copied again.
+- **Away from home:** none of these are shared on the tailnet. Jellyfin would need its own `/32` route and access rule (see `critical.md`, step 4). Don't forward ports on the router.
 
 ## Checklist
 
-- [ ] 1. AdGuard answers the `nslookup` test
-- [ ] 2. One device has used it for a day without problems
-- [ ] 3. Router points to AdGuard
-- [ ] 4. Second AdGuard on `pve` (recommended)
-- [ ] 5. Media drive mounts by itself after `pve` restarts
-- [ ] 6. A movie plays in Jellyfin
+- [ ] 1. Ports and power on `pve` are enough for both drives
+- [ ] 2. AdGuard answers the `nslookup` test
+- [ ] 3. One or two devices have used it for a day without problems
+- [ ] 4. Second AdGuard is running on `pve`
+- [ ] 5. Router points to both AdGuards (**after the router is fixed**)
+- [ ] 6. `scutil --dns` shows only the AdGuard IPs
+- [ ] 7. Media drive mounts by itself after `pve` restarts
+- [ ] 8. A test movie copied over the network plays in Jellyfin
