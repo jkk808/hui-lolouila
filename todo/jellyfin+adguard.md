@@ -156,7 +156,7 @@ In Jellyfin, go to Dashboard → Playback, choose **VAAPI**, and tick H.264 and 
 
 ## Good to know
 
-- **Memory:** `pve` will be tight once Qwen is running, with Ollama capped at about 10 GB. If Jellyfin crashes while scanning, raise its cap to 2 GB and lower Ollama's.
+- **Memory:** `pve` will be tight once Qwen is running, with Ollama capped at about 10 GB. If Jellyfin crashes while scanning, raise its cap to 2 GB and lower Ollama's. If `pve` still runs short, remove Jellyfin: it's the least important service there.
 - **Speed:** video conversion will be slow while Qwen is answering. Files that play directly are barely affected.
 - **Backups:** the daily job backs up all three containers. **The media drive is not backed up.** If it fails, the media has to be copied again.
 - **Away from home:** none of these are shared on the tailnet. Jellyfin would need its own `/32` route and access rule (see `critical.md`, step 4). Don't forward ports on the router.
